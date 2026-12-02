@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.DS_Store
+exportados/
+
+# bitácora local: contiene audios transcritos de participantes, nunca se sube
+reg/
