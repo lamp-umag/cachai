@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cachai</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --line: #2b3039; --fg: #e6e8ec; --dim: #8b93a1;
+    --accent: #7fd1b9; --rec: #ff5c6c; --win: #f2c14e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.45 ui-sans-serif, system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
+  h1 { margin: 0 0 2px; font-size: 22px; letter-spacing: .5px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--dim); margin-bottom: 20px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center;
+         background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+         padding: 14px 16px; }
+  .models { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  label { cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  label small { color: var(--dim); }
+  select, button { font: inherit; color: var(--fg); background: var(--bg);
+                   border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  #rec { background: var(--accent); color: #0c1a15; border: 0; font-weight: 600;
+         padding: 10px 20px; min-width: 190px; }
+  #rec.on { background: var(--rec); color: #fff; animation: pulse 1s infinite; }
+  #rec:disabled { opacity: .5; cursor: wait; }
+  @keyframes pulse { 50% { opacity: .7; } }
+  .row { display: flex; gap: 14px; align-items: center; margin: 16px 0; flex-wrap: wrap; }
+  #status { color: var(--dim); }
+  audio { height: 34px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          padding: 14px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
+  .card:hover { border-color: var(--accent); }
+  .card.best { border-color: var(--win); box-shadow: 0 0 0 1px var(--win) inset; }
+  .card .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .card .name { font-weight: 600; }
+  .card .meta { color: var(--dim); font-size: 12.5px; white-space: nowrap; }
+  .card .text { font-size: 17px; min-height: 2.6em; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .card .text.empty { color: var(--dim); font-style: italic; }
+  .card .text.err { color: var(--rec); font-size: 13px; }
+  .hint { color: var(--dim); font-size: 13px; margin: 10px 0 0; }
+  h2 { font-size: 15px; margin: 30px 0 10px; color: var(--dim); font-weight: 600;
+       text-transform: uppercase; letter-spacing: 1px; }
+  table { border-collapse: collapse; width: 100%; max-width: 560px; }
+  td, th { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--dim); font-weight: 500; }
+  .bar2 { display: inline-block; height: 8px; background: var(--win); border-radius: 4px; vertical-align: middle; }
+  details { margin-top: 24px; color: var(--dim); }
+  details button { margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>cach<span>ai</span></h1>
+  <div class="sub">say something once, see what every whisper model hears. click the card that got it right.</div>
+
+  <div class="bar">
+    <div class="models" id="models"></div>
+    <label>language
+      <select id="lang">
+        <option value="auto">auto-detect</option>
+        <option value="es">español</option>
+        <option value="en">english</option>
+      </select>
+    </label>
+    <label title="Run one model at a time so timings aren't skewed by CPU contention">
+      <input type="checkbox" id="seq"> sequential <small>(fair timings)</small>
+    </label>
+  </div>
+
+  <div class="row">
+    <button id="rec">● Record (Space)</button>
+    <audio id="player" controls hidden></audio>
+    <button id="again" hidden>↻ re-run same audio</button>
+    <span id="status"></span>
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <p class="hint" id="hint"></p>
+
+  <h2>Your scoreboard</h2>
+  <table id="score"><tbody></tbody></table>
+  <details>
+    <summary>manage</summary>
+    <button id="reset">reset scoreboard</button>
+  </details>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+let models = [];
+let recorder = null, chunks = [], lastBlob = null, lastResults = null, busy = false;
+
+async function loadModels() {
+  models = await (await fetch('/api/models')).json();
+  const saved = store.get('selected', null);
+  const box = $('models');
+  box.textContent = '';
+  for (const m of models) {
+    const l = document.createElement('label');
+    const c = document.createElement('input');
+    c.type = 'checkbox'; c.value = m.name;
+    c.checked = saved ? saved.includes(m.name) : !m.english_only;
+    c.addEventListener('change', () => store.set('selected', selected()));
+    l.append(c, m.name);
+    const s = document.createElement('small');
+    s.textContent = `${m.size_mb} MB${m.english_only ? ' · en only' : ''}`;
+    l.append(s);
+    box.append(l);
+  }
+  $('lang').value = store.get('lang', 'auto');
+  $('seq').checked = store.get('seq', false);
+}
+const selected = () => [...document.querySelectorAll('#models input:checked')].map((c) => c.value);
+
+$('lang').addEventListener('change', () => store.set('lang', $('lang').value));
+$('seq').addEventListener('change', () => store.set('seq', $('seq').checked));
+
+async function toggleRecord() {
+  if (busy) return;
+  if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+  if (!selected().length) { $('status').textContent = 'pick at least one model'; return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    $('status').textContent = 'mic blocked: ' + e.message; return;
+  }
+  chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    $('rec').classList.remove('on');
+    $('rec').textContent = '● Record (Space)';
+    lastBlob = new Blob(chunks, { type: recorder.mimeType });
+    run();
+  };
+  recorder.start();
+  $('rec').classList.add('on');
+  $('rec').textContent = '■ Stop (Space)';
+  $('status').textContent = 'listening…';
+}
+
+async function run() {
+  if (!lastBlob) return;
+  const sel = selected();
+  if (!sel.length) { $('status').textContent = 'pick at least one model'; return; }
+  busy = true; $('rec').disabled = true;
+  $('player').src = URL.createObjectURL(lastBlob);
+  $('player').hidden = false; $('again').hidden = false;
+  const grid = $('grid'); grid.textContent = '';
+  const cards = {};
+  for (const name of sel) {
+    cards[name] = card(name, null);
+    grid.append(cards[name]);
+  }
+  const t0 = performance.now();
+  const tick = setInterval(() => {
+    $('status').textContent = `transcribing with ${sel.length} model(s)… ${((performance.now() - t0) / 1000).toFixed(0)}s`;
+  }, 500);
+  try {
+    const qs = new URLSearchParams({ models: sel.join(','), lang: $('lang').value,
+                                     sequential: $('seq').checked ? '1' : '0' });
+    const r = await fetch('/api/transcribe?' + qs, { method: 'POST', body: lastBlob });
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    lastResults = data.results;
+    grid.textContent = '';
+    for (const res of data.results) grid.append(card(res.model, res));
+    $('status').textContent = `done in ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+    $('hint').textContent = 'click the card with the best transcription to score it.';
+  } catch (e) {
+    $('status').textContent = 'error: ' + e.message;
+  } finally {
+    clearInterval(tick);
+    busy = false; $('rec').disabled = false;
+  }
+}
+
+function card(name, res) {
+  const d = document.createElement('div'); d.className = 'card';
+  const head = document.createElement('div'); head.className = 'head';
+  const n = document.createElement('span'); n.className = 'name'; n.textContent = name;
+  const meta = document.createElement('span'); meta.className = 'meta';
+  const text = document.createElement('div'); text.className = 'text';
+  if (!res) {
+    text.textContent = '…'; text.classList.add('empty');
+  } else if (!res.ok) {
+    text.textContent = res.error || 'failed'; text.classList.add('err');
+  } else {
+    const parts = [`${res.seconds.toFixed(1)}s`];
+    if (res.detected) parts.push(`${res.detected} ${(res.p * 100).toFixed(0)}%`);
+    meta.textContent = parts.join(' · ');
+    if (res.text) text.textContent = res.text;
+    else { text.textContent = '(nothing heard)'; text.classList.add('empty'); }
+    d.addEventListener('click', () => pick(name, d));
+  }
+  head.append(n, meta); d.append(head, text);
+  return d;
+}
+
+function pick(name, el) {
+  document.querySelectorAll('.card.best').forEach((c) => c.classList.remove('best'));
+  el.classList.add('best');
+  const s = store.get('score', {});
+  const picks = store.get('lastpick', null);
+  if (picks) s[picks] = Math.max(0, (s[picks] || 1) - 1); // undo previous pick on same run
+  s[name] = (s[name] || 0) + 1;
+  store.set('score', s); store.set('lastpick', name);
+  renderScore();
+}
+
+function renderScore() {
+  const s = store.get('score', {});
+  const tb = $('score').querySelector('tbody'); tb.textContent = '';
+  const entries = Object.entries(s).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) {
+    const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = 3;
+    td.style.color = 'var(--dim)'; td.textContent = 'no votes yet';
+    return;
+  }
+  const max = entries[0][1];
+  for (const [name, v] of entries) {
+    const tr = tb.insertRow();
+    tr.insertCell().textContent = name;
+    tr.insertCell().textContent = v;
+    const bar = document.createElement('span'); bar.className = 'bar2';
+    bar.style.width = `${Math.round((v / max) * 160)}px`;
+    tr.insertCell().append(bar);
+  }
+}
+
+$('rec').addEventListener('click', toggleRecord);
+$('again').addEventListener('click', () => { store.set('lastpick', null); run(); });
+$('reset').addEventListener('click', () => { store.set('score', {}); store.set('lastpick', null); renderScore(); });
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !e.repeat && !/SELECT|INPUT|BUTTON/.test(document.activeElement.tagName)) {
+    e.preventDefault(); toggleRecord();
+  }
+});
+// a new recording starts a new vote
+$('rec').addEventListener('click', () => store.set('lastpick', null));
+
+loadModels().then(renderScore);
+</script>
+</body>
+</html>
