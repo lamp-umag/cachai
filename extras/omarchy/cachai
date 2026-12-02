@@ -3,7 +3,7 @@
 # Uso: enlázalo desde ~/.local/share/applications/cachai.desktop (Exec=<ruta a este archivo>).
 DIR="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 PORT="${CACHAI_PORT:-47615}"
-UV="$(command -v uv || ls "$HOME"/.local/share/mise/installs/uv/*/uv-*/uv 2>/dev/null | tail -1)"
+UV=uv; uv --version >/dev/null 2>&1 || UV="$(ls "$HOME"/.local/bin/uv "$HOME"/.local/share/mise/installs/uv/*/uv-*/uv 2>/dev/null | tail -1)"
 
 if ! curl -fs "http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
   cd "$DIR" && CACHAI_PORT="$PORT" CACHAI_SIN_NAVEGADOR=1 setsid nohup "$UV" run iniciar.py \
